@@ -702,16 +702,23 @@ async def squadron_command(
     for s_name in SQUADRON_NAMES:
         if s_name not in data:
             data[s_name] = []
-        # Remove user from any old slot or previous squadron
-        data[s_name] = [entry for entry in data[s_name] if entry["id"] != user.id]
+        # Clear user from any previous slot or squadron
+        for idx, entry in enumerate(data[s_name]):
+            if entry and entry.get("id") == user.id:
+                data[s_name][idx] = None
+        # Trim trailing empty slots
+        while data[s_name] and data[s_name][-1] is None:
+            data[s_name].pop()
 
     roster = data[squad_name]
-    insert_index = min(number - 1, len(roster))
-    roster = data[squad_name]
-    insert_index = min(number - 1, len(roster))
+    target_idx = number - 1
 
-    if not is_owner and insert_index < len(roster):
-        occupant_id = roster[insert_index]["id"]
+    # Pad with empty slots (None) if assigning to a number higher than current list length
+    while len(roster) <= target_idx:
+        roster.append(None)
+
+    if not is_owner and roster[target_idx] is not None:
+        occupant_id = roster[target_idx]["id"]
         occupant = guild.get_member(occupant_id)
         if occupant and (get_rank_index(actor) <= get_rank_index(occupant) or actor.top_role.position <= occupant.top_role.position):
             await interaction.response.send_message(
@@ -720,20 +727,32 @@ async def squadron_command(
             )
             return
 
-    roster.insert(insert_index, {"id": user.id, "name": user.display_name})
+    new_entry = {"id": user.id, "name": user.display_name}
+    if roster[target_idx] is None:
+        # Slot is empty -> place directly at `number` without shifting anyone else
+        roster[target_idx] = new_entry
+    else:
+        # Slot is occupied -> insert at `number` and shift everyone at/below down
+        roster.insert(target_idx, new_entry)
+
     data[squad_name] = roster
     save_squadrons(data)
 
-    # Build numbered roster text
+    # 1. Build embed roster
     roster_lines = []
-    for idx, entry in enumerate(roster, start=1):
-        member_obj = guild.get_member(entry["id"])
-        display = member_obj.mention if member_obj else entry["name"]
-        roster_lines.append(f"**{idx}.** {display}")
+    total_slots = max(6, len(roster))
+    for idx in range(1, total_slots + 1):
+        entry = roster[idx - 1] if idx <= len(roster) else None
+        if entry:
+            member_obj = guild.get_member(entry["id"])
+            display = member_obj.mention if member_obj else entry["name"]
+            roster_lines.append(f"**{idx}.** {display}")
+        else:
+            roster_lines.append(f"**{idx}.**")
 
     embed = discord.Embed(
         title=f"{squad_name} Squadron Roster",
-        description="\n".join(roster_lines) if roster_lines else "No members assigned.",
+        description="\n".join(roster_lines),
         color=discord.Color.teal()
     )
     embed.set_footer(text=f"Updated by {interaction.user.display_name}")
@@ -743,23 +762,19 @@ async def squadron_command(
     if not target_channel:
         target_channel = interaction.channel
 
+    # 2. Send Message 1 (Announcement + Embed — sent only ONCE)
     await target_channel.send(
-        content=f"{squad_role.mention} — {user.mention} has been assigned to **{squad_name} #{insert_index + 1}**!",
-        embed=embed,
-        allowed_mentions=discord.AllowedMentions(roles=True, users=True)
-    )
-    await target_channel.send(
-        content=f"{squad_role.mention} — {user.mention} has been assigned to **{squad_name} #{insert_index + 1}**!",
+        content=f"{squad_role.mention} — {user.mention} has been assigned to **{squad_name} #{number}**!",
         embed=embed,
         allowed_mentions=discord.AllowedMentions(roles=True, users=True)
     )
 
+    # 3. Send Message 2 (Callsign list H-1 through H-6)
     prefix = squad_name[0].upper()
     callsign_lines = [squad_role.mention]
-    total_slots = max(6, len(roster))
     for idx in range(1, total_slots + 1):
-        if idx <= len(roster):
-            entry = roster[idx - 1]
+        entry = roster[idx - 1] if idx <= len(roster) else None
+        if entry:
             member_obj = guild.get_member(entry["id"])
             display = member_obj.mention if member_obj else entry["name"]
             callsign_lines.append(f"{prefix}-{idx}: {display}")
@@ -772,13 +787,7 @@ async def squadron_command(
     )
 
     await interaction.response.send_message(
-        f"✅ Assigned {user.mention} to **{squad_name} #{insert_index + 1}** and updated {target_channel.mention}.",
-        ephemeral=True
-    )
-
-    
-    await interaction.response.send_message(
-        f"✅ Assigned {user.mention} to **{squad_name} #{insert_index + 1}** and updated {target_channel.mention}.",
+        f"✅ Assigned {user.mention} to **{squad_name} #{number}** and updated {target_channel.mention}.",
         ephemeral=True
     )
 
