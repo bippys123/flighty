@@ -184,8 +184,8 @@ class UnifiedBot(commands.Bot):
         self.add_view(EnlistView())
         self.add_view(StepTwoView())
         self.add_view(ReviewView())
-        await self.tree.sync()
         await start_web_server()
+
 
     async def on_ready(self):
         print(f"Logged in as {self.user} (ID: {self.user.id})")
@@ -652,5 +652,11 @@ async def daily_midnight_check():
 @daily_midnight_check.before_loop
 async def before_daily_midnight_check():
     await bot.wait_until_ready()
+@bot.command()
+@commands.has_permissions(administrator=True)
+async def sync(ctx):
+    synced = await bot.tree.sync()
+    await ctx.send(f"Synced {len(synced)} slash commands.")
+
 
 bot.run(TOKEN)
