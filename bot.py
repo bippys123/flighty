@@ -517,6 +517,90 @@ async def promote_command(interaction: discord.Interaction, member: discord.Memb
     )
     await interaction.response.send_message(embed=embed)
 
+@bot.tree.command(name="demote", description="Demote a member to the previous rank and update their nickname header.")
+@app_commands.describe(member="The member you want to demote")
+async def demote_command(interaction: discord.Interaction, member: discord.Member):
+    if member.id == interaction.user.id:
+        await interaction.response.send_message("You cannot demote yourself.", ephemeral=True)
+        return
+
+    if member.bot:
+        await interaction.response.send_message("You cannot demote a bot.", ephemeral=True)
+        return
+
+    guild = interaction.guild
+    demoter_idx = get_rank_index(interaction.user)
+    target_idx = get_rank_index(member)
+    is_admin = interaction.user.guild_permissions.administrator
+
+    if not is_admin:
+        if demoter_idx == -1:
+            await interaction.response.send_message("You do not hold a recognized rank to demote members.", ephemeral=True)
+            return
+        if demoter_idx <= target_idx:
+            await interaction.response.send_message(
+                f"You must hold a higher rank than **{member.display_name}** to demote them.",
+                ephemeral=True
+            )
+            return
+
+    if target_idx <= 0:
+        current_label = RANKS[0][0] if target_idx == 0 else "no rank"
+        await interaction.response.send_message(
+            f"**{member.display_name}** cannot be demoted further (currently at `{current_label}`).",
+            ephemeral=True
+        )
+        return
+
+    prev_idx = target_idx - 1
+    new_role_name, new_header = RANKS[prev_idx]
+    old_role_name, _ = RANKS[target_idx]
+
+    new_role = find_guild_rank_role(guild, new_role_name, new_header)
+    if not new_role:
+        await interaction.response.send_message(
+            f"Setup Error: Could not find the role **`{new_role_name}`** in this server.",
+            ephemeral=True
+        )
+        return
+
+    old_rank_roles = []
+    for r_name, r_head in RANKS:
+        r_obj = find_guild_rank_role(guild, r_name, r_head)
+        if r_obj and r_obj in member.roles and r_obj.id != new_role.id:
+            old_rank_roles.append(r_obj)
+
+    try:
+        if old_rank_roles:
+            await member.remove_roles(*old_rank_roles, reason=f"Demoted to {new_role_name} by {interaction.user}")
+        await member.add_roles(new_role, reason=f"Demoted to {new_role_name} by {interaction.user}")
+    except discord.Forbidden:
+        await interaction.response.send_message(
+            "Permission Error: Make sure my bot role is dragged **above** `CiC` in Server Settings > Roles and has **Manage Roles**.",
+            ephemeral=True
+        )
+        return
+
+    new_nick = format_nickname(member, new_header)
+    nick_note = ""
+    try:
+        await member.edit(nick=new_nick)
+    except discord.Forbidden:
+        nick_note = "\n*(Note: Could not update nickname because they are the Server Owner or above my role.)*"
+
+    embed = discord.Embed(
+        title="Member Demoted",
+        description=(
+            f"**Member:** {member.mention}\n"
+            f"**Previous Rank:** {old_role_name}\n"
+            f"**New Rank:** **{new_role_name}**\n"
+            f"**New Nickname:** `{new_nick}`\n"
+            f"**Demoted By:** {interaction.user.mention}{nick_note}"
+        ),
+        color=discord.Color.red()
+    )
+    await interaction.response.send_message(embed=embed)
+
 @tasks.loop(hours=24)
 async def daily_server_check():
     log_channel = bot.get_channel(SERVER_LOGS_CHANNEL_ID)
