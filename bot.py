@@ -142,7 +142,7 @@ def format_nickname(member: discord.Member, new_header: str) -> str:
     return f"[{new_header}] {clean_name}"[:32]
 
 async def handle_home(request):
-    return web.Response(text="All-in-One Bot is online and running!")
+    return web.Response(text="Flighty status: All systems operational. If you have issues with the service, please ping an admin.")
 
 async def handle_callback(request):
     code = request.query.get("code")
