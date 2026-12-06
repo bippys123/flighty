@@ -646,6 +646,28 @@ async def squadron_command(
     number: app_commands.Range[int, 1, 50]
 ):
     guild = interaction.guild
+    actor = guild.get_member(interaction.user.id)
+    is_owner = interaction.user.id == guild.owner_id
+
+    if not is_owner:
+        if user.id == interaction.user.id:
+            await interaction.response.send_message("You cannot change your own squadron slot.", ephemeral=True)
+            return
+
+        actor_idx = get_rank_index(actor)
+        target_idx = get_rank_index(user)
+
+        if actor_idx == -1:
+            await interaction.response.send_message("You do not hold a recognized rank to manage squadrons.", ephemeral=True)
+            return
+
+        if actor_idx <= target_idx or actor.top_role.position <= user.top_role.position:
+            await interaction.response.send_message(
+                f"You cannot change **{user.display_name}**'s squadron because they are equal to or higher rank than you.",
+                ephemeral=True
+            )
+            return
+
     squad_name = squadron.value
     squad_role = find_squadron_role(guild, squad_name)
 
