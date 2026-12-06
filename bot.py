@@ -719,7 +719,7 @@ async def squadron_command(
         ephemeral=True
     )
 
-    )
+    
 
 
 @tasks.loop(hours=24)
