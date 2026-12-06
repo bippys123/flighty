@@ -707,6 +707,19 @@ async def squadron_command(
 
     roster = data[squad_name]
     insert_index = min(number - 1, len(roster))
+        roster = data[squad_name]
+    insert_index = min(number - 1, len(roster))
+
+    if not is_owner and insert_index < len(roster):
+        occupant_id = roster[insert_index]["id"]
+        occupant = guild.get_member(occupant_id)
+        if occupant and (get_rank_index(actor) <= get_rank_index(occupant) or actor.top_role.position <= occupant.top_role.position):
+            await interaction.response.send_message(
+                f"Slot **#{number}** in **{squad_name}** is currently held by **{occupant.display_name}**, who outranks you.",
+                ephemeral=True
+            )
+            return
+
     roster.insert(insert_index, {"id": user.id, "name": user.display_name})
     data[squad_name] = roster
     save_squadrons(data)
