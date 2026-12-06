@@ -748,7 +748,35 @@ async def squadron_command(
         embed=embed,
         allowed_mentions=discord.AllowedMentions(roles=True, users=True)
     )
+    await target_channel.send(
+        content=f"{squad_role.mention} — {user.mention} has been assigned to **{squad_name} #{insert_index + 1}**!",
+        embed=embed,
+        allowed_mentions=discord.AllowedMentions(roles=True, users=True)
+    )
 
+    prefix = squad_name[0].upper()
+    callsign_lines = [squad_role.mention]
+    total_slots = max(6, len(roster))
+    for idx in range(1, total_slots + 1):
+        if idx <= len(roster):
+            entry = roster[idx - 1]
+            member_obj = guild.get_member(entry["id"])
+            display = member_obj.mention if member_obj else entry["name"]
+            callsign_lines.append(f"{prefix}-{idx}: {display}")
+        else:
+            callsign_lines.append(f"{prefix}-{idx}:")
+
+    await target_channel.send(
+        content="\n".join(callsign_lines),
+        allowed_mentions=discord.AllowedMentions(roles=True, users=True)
+    )
+
+    await interaction.response.send_message(
+        f"✅ Assigned {user.mention} to **{squad_name} #{insert_index + 1}** and updated {target_channel.mention}.",
+        ephemeral=True
+    )
+
+    
     await interaction.response.send_message(
         f"✅ Assigned {user.mention} to **{squad_name} #{insert_index + 1}** and updated {target_channel.mention}.",
         ephemeral=True
