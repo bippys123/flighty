@@ -53,6 +53,26 @@ RANKS = [
     ("2iC", "2iC"),
     ("CiC", "CiC"),
 ]
+SQUADRONS_FILE = "squadrons.json"
+SQUADRON_NAMES = ["Hanoi", "Ryu", "Arashi", "Karasu"]
+
+def load_squadrons() -> dict:
+    if os.path.exists(SQUADRONS_FILE):
+        with open(SQUADRONS_FILE, "r") as f:
+            return json.load(f)
+    return {s: [] for s in SQUADRON_NAMES}
+
+def save_squadrons(data: dict):
+    with open(SQUADRONS_FILE, "w") as f:
+        json.dump(data, f, indent=2)
+
+def find_squadron_role(guild: discord.Guild, squad_name: str) -> discord.Role | None:
+    target = squad_name.strip().lower()
+    for role in guild.roles:
+        if role.name.strip().lower() == target:
+            return role
+    return None
+
 
 def load_tokens() -> dict:
     if os.path.exists(TOKENS_FILE):
@@ -600,6 +620,89 @@ async def demote_command(interaction: discord.Interaction, member: discord.Membe
         color=discord.Color.red()
     )
     await interaction.response.send_message(embed=embed)
+@bot.tree.command(name="squadron", description="Assign a member to a squadron slot and shift existing members down if needed.")
+@app_commands.describe(
+    user="The member to place into the squadron",
+    squadron="The squadron to assign them to",
+    number="The roster slot number (1 or higher)"
+)
+@app_commands.choices(squadron=[
+    app_commands.Choice(name="Hanoi", value="Hanoi"),
+    app_commands.Choice(name="Ryu", value="Ryu"),
+    app_commands.Choice(name="Arashi", value="Arashi"),
+    app_commands.Choice(name="Karasu", value="Karasu"),
+])
+@app_commands.default_permissions(manage_roles=True)
+async def squadron_command(
+    interaction: discord.Interaction,
+    user: discord.Member,
+    squadron: app_commands.Choice[str],
+    number: app_commands.Range[int, 1, 50]
+):
+    guild = interaction.guild
+    squad_name = squadron.value
+    squad_role = find_squadron_role(guild, squad_name)
+
+    if not squad_role:
+        await interaction.response.send_message(
+            f"Setup Error: Could not find a role named **`{squad_name}`** in this server.",
+            ephemeral=True
+        )
+        return
+
+    # Swap squadron roles on the user
+    old_squad_roles = []
+    for s_name in SQUADRON_NAMES:
+        r_obj = find_squadron_role(guild, s_name)
+        if r_obj and r_obj in user.roles and r_obj.id != squad_role.id:
+            old_squad_roles.append(r_obj)
+
+    try:
+        if old_squad_roles:
+            await user.remove_roles(*old_squad_roles, reason=f"Assigned to {squad_name} by {interaction.user}")
+        if squad_role not in user.roles:
+            await user.add_roles(squad_role, reason=f"Assigned to {squad_name} by {interaction.user}")
+    except discord.Forbidden:
+        await interaction.response.send_message(
+            f"Permission Error: Make sure my bot role is dragged **above** `{squad_name}` in Server Settings > Roles.",
+            ephemeral=True
+        )
+        return
+
+    # Update the roster and shift everyone at or below `number` down
+    data = load_squadrons()
+    for s_name in SQUADRON_NAMES:
+        if s_name not in data:
+            data[s_name] = []
+        # Remove user from any old slot or previous squadron
+        data[s_name] = [entry for entry in data[s_name] if entry["id"] != user.id]
+
+    roster = data[squad_name]
+    insert_index = min(number - 1, len(roster))
+    roster.insert(insert_index, {"id": user.id, "name": user.display_name})
+    data[squad_name] = roster
+    save_squadrons(data)
+
+    # Build numbered roster text
+    roster_lines = []
+    for idx, entry in enumerate(roster, start=1):
+        member_obj = guild.get_member(entry["id"])
+        display = member_obj.mention if member_obj else entry["name"]
+        roster_lines.append(f"**{idx}.** {display}")
+
+    embed = discord.Embed(
+        title=f"{squad_name} Squadron Roster",
+        description="\n".join(roster_lines) if roster_lines else "No members assigned.",
+        color=discord.Color.teal()
+    )
+    embed.set_footer(text=f"Updated by {interaction.user.display_name}")
+
+    await interaction.response.send_message(
+        content=f"{squad_role.mention} — {user.mention} has been assigned to **{squad_name} #{insert_index + 1}**!",
+        embed=embed,
+        allowed_mentions=discord.AllowedMentions(roles=True, users=True)
+    )
+
 
 @tasks.loop(hours=24)
 async def daily_server_check():
