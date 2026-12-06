@@ -707,7 +707,7 @@ async def squadron_command(
 
     roster = data[squad_name]
     insert_index = min(number - 1, len(roster))
-        roster = data[squad_name]
+    roster = data[squad_name]
     insert_index = min(number - 1, len(roster))
 
     if not is_owner and insert_index < len(roster):
