@@ -55,6 +55,12 @@ RANKS = [
 ]
 SQUADRONS_FILE = "squadrons.json"
 SQUADRON_NAMES = ["Hanoi", "Ryu", "Arashi", "Karasu"]
+SQUADRON_CHANNELS = {
+    "Hanoi": int(os.environ.get("HANOI_CHANNEL_ID", "0").strip()),
+    "Ryu": int(os.environ.get("RYU_CHANNEL_ID", "0").strip()),
+    "Arashi": int(os.environ.get("ARASHI_CHANNEL_ID", "0").strip()),
+    "Karasu": int(os.environ.get("KARASU_CHANNEL_ID", "0").strip()),
+}
 
 def load_squadrons() -> dict:
     if os.path.exists(SQUADRONS_FILE):
@@ -697,10 +703,22 @@ async def squadron_command(
     )
     embed.set_footer(text=f"Updated by {interaction.user.display_name}")
 
-    await interaction.response.send_message(
+    target_channel_id = SQUADRON_CHANNELS.get(squad_name, 0)
+    target_channel = guild.get_channel(target_channel_id) if target_channel_id else interaction.channel
+    if not target_channel:
+        target_channel = interaction.channel
+
+    await target_channel.send(
         content=f"{squad_role.mention} — {user.mention} has been assigned to **{squad_name} #{insert_index + 1}**!",
         embed=embed,
         allowed_mentions=discord.AllowedMentions(roles=True, users=True)
+    )
+
+    await interaction.response.send_message(
+        f"✅ Assigned {user.mention} to **{squad_name} #{insert_index + 1}** and updated {target_channel.mention}.",
+        ephemeral=True
+    )
+
     )
 
 
