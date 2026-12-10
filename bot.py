@@ -7,6 +7,7 @@ import asyncio
 import datetime
 import urllib.parse
 from zoneinfo import ZoneInfo
+from collections import Counter
 import aiohttp
 from aiohttp import web
 import discord
@@ -61,6 +62,10 @@ SQUADRON_CHANNELS = {
     "Arashi": int(os.environ.get("ARASHI_CHANNEL_ID", "0").strip()),
     "Karasu": int(os.environ.get("KARASU_CHANNEL_ID", "0").strip()),
 }
+SPAM_CHANNEL_ID = int(os.environ.get("SPAM_CHANNEL_ID", "0").strip())
+ADMIN_CHAT_CHANNEL_ID = int(os.environ.get("ADMIN_CHAT_CHANNEL_ID", "0").strip())
+SPAM_WARNINGS = {}
+RECENT_MESSAGES = {}
 
 def load_squadrons() -> dict:
     if os.path.exists(SQUADRONS_FILE):
@@ -850,6 +855,112 @@ async def before_daily_midnight_check():
 async def sync(ctx):
     synced = await bot.tree.sync()
     await ctx.send(f"Synced {len(synced)} slash commands.")
+
+def check_spam(user_id: int, text: str) -> str | None:
+    """Checks for a word/phrase repeated >3 times in one message OR >3 rapid-fire duplicate messages in 15s."""
+    cleaned = re.sub(r"[^\w\s]", "", text.lower()).strip()
+    if not cleaned:
+        return None
+
+    # 1. Rapid-fire check: same message sent >3 times (4+ times) within 15 seconds
+    now = time.time()
+    history = RECENT_MESSAGES.setdefault(user_id, deque())
+    history.append((cleaned, now))
+    while history and now - history[0][1] > 15:
+        history.popleft()
+
+    same_msg_count = sum(1 for msg, _ in history if msg == cleaned)
+    if same_msg_count > 3:
+        history.clear()
+        return f"rapid-fire '{text[:40]}'"
+
+    # 2. Single-message check: word or phrase repeated >3 times (4+ times)
+    words = cleaned.split()
+    if len(words) >= 4:
+        for word, count in Counter(words).items():
+            if count > 3:
+                return word
+
+        max_phrase_len = min(6, len(words) // 4)
+        for size in range(2, max_phrase_len + 1):
+            phrases = [" ".join(words[i:i + size]) for i in range(len(words) - size + 1)]
+            for phrase, count in Counter(phrases).items():
+                if count > 3:
+                    return phrase
+
+    return None
+
+@bot.event
+async def on_message(message: discord.Message):
+    if message.author.bot or not message.guild:
+        return
+
+    await bot.process_commands(message)
+
+    # Allow spamming inside #spam
+    if SPAM_CHANNEL_ID and message.channel.id == SPAM_CHANNEL_ID:
+        return
+
+    # Admin override: Server Owner and Administrators bypass anti-spam completely
+    if message.author.id == message.guild.owner_id or message.author.guild_permissions.administrator:
+        return
+
+    spam_reason = check_spam(message.author.id, message.content)
+    if not spam_reason:
+        return
+
+    try:
+        await message.delete()
+    except discord.Forbidden:
+        print(f"Missing Manage Messages permission to delete spam from {message.author}")
+
+    spam_channel_mention = f"<#{SPAM_CHANNEL_ID}>" if SPAM_CHANNEL_ID else "#spam"
+    user_id = message.author.id
+    warnings = SPAM_WARNINGS.get(user_id, 0) + 1
+    SPAM_WARNINGS[user_id] = warnings
+
+    if warnings == 1:
+        try:
+            await message.author.send(
+                f"⚠️ Please do not spam in **{message.guild.name}**. Only spam in {spam_channel_mention}."
+            )
+        except discord.Forbidden:
+            await message.channel.send(
+                f"⚠️ {message.author.mention}, please only spam in {spam_channel_mention}.",
+                delete_after=8
+            )
+    else:
+        SPAM_WARNINGS[user_id] = 0
+        timed_out = False
+        try:
+            until = discord.utils.utcnow() + datetime.timedelta(minutes=5)
+            await message.author.timeout(until, reason=f"Repeated spam ({spam_reason}) outside #spam")
+            timed_out = True
+        except discord.Forbidden:
+            print(f"Cannot timeout {message.author} (missing Moderate Members or target outranks bot)")
+
+        try:
+            await message.author.send(
+                f"🔇 You have been **timed out for 5 minutes** in **{message.guild.name}** because you continued spamming outside {spam_channel_mention}."
+            )
+        except discord.Forbidden:
+            pass
+
+        admin_channel = message.guild.get_channel(ADMIN_CHAT_CHANNEL_ID) if ADMIN_CHAT_CHANNEL_ID else None
+        if admin_channel:
+            status_text = "Timed out for **5 minutes**" if timed_out else "Attempted 5-minute timeout (missing permission/higher role)"
+            embed = discord.Embed(
+                title="Spam Timeout Issued",
+                description=(
+                    f"**User:** {message.author.mention} (`{message.author.id}`)\n"
+                    f"**Channel:** {message.channel.mention}\n"
+                    f"**Trigger:** `{spam_reason}`\n"
+                    f"**Action:** {status_text}"
+                ),
+                color=discord.Color.red(),
+                timestamp=discord.utils.utcnow()
+            )
+            await admin_channel.send(embed=embed)
 
 
 bot.run(TOKEN)
