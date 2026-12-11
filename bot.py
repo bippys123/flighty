@@ -139,6 +139,22 @@ def get_rank_index(member: discord.Member) -> int:
                 highest = i
     return highest
 
+def get_rank_group(rank_idx: int) -> tuple[int, str]:
+    """Maps a rank index (0–19) to its command group tier and label."""
+    if rank_idx < 0:
+        return (-1, "Unranked")
+    if rank_idx <= 6:
+        return (0, "Enlisted / NCO (A2C–SMSgt)")
+    if rank_idx == 7:
+        return (1, "Warrant Officer (WO)")
+    if rank_idx <= 10:
+        return (2, "Junior Command (2LT–CPT)")
+    if rank_idx <= 13:
+        return (3, "Senior Command (MAJ–COL)")
+    if rank_idx <= 16:
+        return (4, "High Command (MG–GEN)")
+    return (5, "Command Staff (3iC–CiC)")
+
 def format_nickname(member: discord.Member, new_header: str) -> str:
     current_name = member.display_name
     clean_name = re.sub(r"^\[[^\]]+\]\s*", "", current_name).strip()
@@ -560,17 +576,28 @@ async def demote_command(interaction: discord.Interaction, member: discord.Membe
         return
 
     guild = interaction.guild
-    demoter_idx = get_rank_index(interaction.user)
-    target_idx = get_rank_index(member)
-    is_admin = interaction.user.guild_permissions.administrator
+    demoter = await resolve_member(guild, interaction.user)
+    target = await resolve_member(guild, member)
+    if not demoter or not target:
+        await interaction.response.send_message("Could not verify member roles. Make sure Server Members Intent is enabled.", ephemeral=True)
+        return
 
-    if not is_admin:
+    # Admin override: Server Owner and Administrators bypass rank/group restrictions
+    has_override = demoter.id == guild.owner_id or demoter.guild_permissions.administrator
+    demoter_idx = get_rank_index(demoter)
+    target_idx = get_rank_index(target)
+
+    if not has_override:
         if demoter_idx == -1:
             await interaction.response.send_message("You do not hold a recognized rank to demote members.", ephemeral=True)
             return
-        if demoter_idx <= target_idx:
+
+        demoter_group, group_label = get_rank_group(demoter_idx)
+        target_group, _ = get_rank_group(target_idx)
+
+        if demoter_group <= target_group:
             await interaction.response.send_message(
-                f"You must hold a higher rank than **{member.display_name}** to demote them.",
+                f"You cannot demote **{target.display_name}** because they are in your same group (**{group_label}**) or higher. You can only demote members in lower groups.",
                 ephemeral=True
             )
             return
@@ -578,7 +605,7 @@ async def demote_command(interaction: discord.Interaction, member: discord.Membe
     if target_idx <= 0:
         current_label = RANKS[0][0] if target_idx == 0 else "no rank"
         await interaction.response.send_message(
-            f"**{member.display_name}** cannot be demoted further (currently at `{current_label}`).",
+            f"**{target.display_name}** cannot be demoted further (currently at `{current_label}`).",
             ephemeral=True
         )
         return
@@ -598,13 +625,13 @@ async def demote_command(interaction: discord.Interaction, member: discord.Membe
     old_rank_roles = []
     for r_name, r_head in RANKS:
         r_obj = find_guild_rank_role(guild, r_name, r_head)
-        if r_obj and r_obj in member.roles and r_obj.id != new_role.id:
+        if r_obj and r_obj in target.roles and r_obj.id != new_role.id:
             old_rank_roles.append(r_obj)
 
     try:
         if old_rank_roles:
-            await member.remove_roles(*old_rank_roles, reason=f"Demoted to {new_role_name} by {interaction.user}")
-        await member.add_roles(new_role, reason=f"Demoted to {new_role_name} by {interaction.user}")
+            await target.remove_roles(*old_rank_roles, reason=f"Demoted to {new_role_name} by {demoter}")
+        await target.add_roles(new_role, reason=f"Demoted to {new_role_name} by {demoter}")
     except discord.Forbidden:
         await interaction.response.send_message(
             "Permission Error: Make sure my bot role is dragged **above** `CiC` in Server Settings > Roles and has **Manage Roles**.",
@@ -612,25 +639,26 @@ async def demote_command(interaction: discord.Interaction, member: discord.Membe
         )
         return
 
-    new_nick = format_nickname(member, new_header)
+    new_nick = format_nickname(target, new_header)
     nick_note = ""
     try:
-        await member.edit(nick=new_nick)
+        await target.edit(nick=new_nick)
     except discord.Forbidden:
         nick_note = "\n*(Note: Could not update nickname because they are the Server Owner or above my role.)*"
 
     embed = discord.Embed(
         title="Member Demoted",
         description=(
-            f"**Member:** {member.mention}\n"
+            f"**Member:** {target.mention}\n"
             f"**Previous Rank:** {old_role_name}\n"
             f"**New Rank:** **{new_role_name}**\n"
             f"**New Nickname:** `{new_nick}`\n"
-            f"**Demoted By:** {interaction.user.mention}{nick_note}"
+            f"**Demoted By:** {demoter.mention}{nick_note}"
         ),
         color=discord.Color.red()
     )
     await interaction.response.send_message(embed=embed)
+
 @bot.tree.command(name="squadron", description="Assign a member to a squadron slot and shift existing members down if needed.")
 @app_commands.describe(
     user="The member to place into the squadron",
